@@ -63,7 +63,7 @@ jobs:
         run: |
           if grep -q "CRITICAL" trivy-runtime-report.txt; then
             echo "CRITICAL vulnerabilities detected in \$LIVE_IMAGE!"
-            EXISTING=\$(gh issue list --state open --search "Runtime Security Alert: CRITICAL CVEs" --json number --jq '.[0].number')
+            EXISTING=\$(gh issue list --state open --search "Runtime Security Alert: CRITICAL CVEs" --json number --jq '[].number')
             if [ -z "\$EXISTING" ]; then
               {
                 echo "Trivy detected newly disclosed **CRITICAL** vulnerabilities in the currently running production image:"
