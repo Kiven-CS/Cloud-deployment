@@ -23,11 +23,19 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Execute Blob Soft-Delete & Restore Drill
+      - name: Execute Blob Soft-Delete & Restore Drill (Entra ID RBAC)
         run: |
           RG="rg-$AZURE_ENV_NAME"
           STORAGE_ACCOUNT=$(az storage account list -g "$RG" --query "[].name" -o tsv | head -n 1)
-          KEY=$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query "[0].value" -o tsv)
+          STORAGE_ID=$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query "id" -o tsv)
+          SP_OBJECT_ID=$(az ad sp show --id "$AZURE_CLIENT_ID" --query "id" -o tsv)
+
+          echo "0. Ensuring OIDC Service Principal holds Storage Blob Data Contributor RBAC..."
+          az role assignment create \
+            --assignee-object-id "$SP_OBJECT_ID" \
+            --assignee-principal-type ServicePrincipal \
+            --role "Storage Blob Data Contributor" \
+            --scope "$STORAGE_ID" >/dev/null || true
 
           echo "1. Enabling 7-day Blob soft-delete & versioning on $STORAGE_ACCOUNT..."
           az storage account blob-service-properties update \
@@ -40,19 +48,25 @@ jobs:
           TEST_FILE="dr-drill-$(date +%Y%m%d%H%M%S).txt"
           echo "Disaster recovery verification payload" > "$TEST_FILE"
 
-          echo "2. Uploading backup test blob ($TEST_FILE)..."
-          az storage blob upload --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" --file "$TEST_FILE" --overwrite >/dev/null
+          echo "2. Uploading backup test blob via Entra ID (--auth-mode login)..."
+          for i in $(seq 1 12); do
+            if az storage blob upload --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --file "$TEST_FILE" --auth-mode login --overwrite >/dev/null 2>&1; then
+              break
+            fi
+            echo "Waiting for RBAC propagation ($i/12)..."
+            sleep 5
+          done
 
           echo "3. Simulating accidental deletion..."
-          az storage blob delete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+          az storage blob delete --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login >/dev/null
 
           echo "4. Restoring soft-deleted blob..."
-          az storage blob undelete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+          az storage blob undelete --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login >/dev/null
 
-          EXISTS=$(az storage blob exists --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" --query "exists" -o tsv)
+          EXISTS=$(az storage blob exists --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login --query "exists" -o tsv)
           if [ "$EXISTS" = "true" ]; then
             echo "SUCCESS: Blob soft-delete & restore drill verified on $STORAGE_ACCOUNT!"
-            az storage blob delete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+            az storage blob delete --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login >/dev/null
           else
             echo "FAILED: Restored blob was not found."
             exit 1
