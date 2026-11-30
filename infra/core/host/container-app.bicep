@@ -9,7 +9,7 @@ param env array = []
 param identityName string
 param targetPort int = 8080
 param imageName string = 'nginx:alpine'
-param acrSecretUri string
+param acrSecretUri string = ''
 
 resource userIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: identityName
@@ -58,8 +58,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       secrets: [
         {
           name: 'acr-password'
-          keyVaultUrl: acrSecretUri
-          identity: userIdentity.id
+          value: containerRegistry.listCredentials().passwords[0].value
         }
       ]
       registries: [
