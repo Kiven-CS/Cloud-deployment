@@ -22,6 +22,7 @@ param storageAccountName string = ''
 param containerAppsEnvName string = ''
 param containerAppsAppName string = ''
 param containerRegistryName string = ''
+param keyVaultName string = ''
 param resourceGroupName string = ''
 param containerImageName string = ''
 param serviceName string = 'aca'
@@ -124,6 +125,18 @@ module containerRegistry './core/host/container-registry.bicep' = {
   }
 }
 
+module keyVault './core/security/key-vault.bicep' = {
+  name: 'key-vault'
+  scope: resourceGroup
+  params: {
+    name:  !empty(keyVaultName) ? keyVaultName : 'kv-${resourceToken}'
+    location: location
+    tags: tags
+    principalId: identity.outputs.principalId
+    containerRegistryName: containerRegistry.outputs.name
+  }
+}
+
 module web './core/host/container-app.bicep' = {
   name: serviceName
   scope: resourceGroup
@@ -136,6 +149,7 @@ module web './core/host/container-app.bicep' = {
     tags: union(tags, { 'azd-service-name': serviceName })
     targetPort: 8080
     imageName: !empty(containerImageName) ? containerImageName : 'nginx:alpine'
+    acrSecretUri: keyVault.outputs.acrSecretUri
     env: [
       {
         name: 'AZURE_MANAGED_IDENTITY_CLIENT_ID'
@@ -156,6 +170,7 @@ module web './core/host/container-app.bicep' = {
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = containerRegistry.outputs.loginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = containerRegistry.outputs.name
 output AZURE_CONTAINER_APP_ENDPOINT string = web.outputs.uri
+output AZURE_KEY_VAULT_NAME string = keyVault.outputs.name
 output AZURE_LOCATION string = location
 output AZURE_TENANT_ID string = tenant().tenantId
 output AZURE_USER_ASSIGNED_IDENTITY_NAME string = identity.outputs.name
