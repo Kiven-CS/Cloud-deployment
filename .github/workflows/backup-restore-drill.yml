@@ -1,4 +1,4 @@
-﻿name: Storage Backup & Restore Drill
+name: Storage Backup & Restore Drill
 
 on:
   workflow_dispatch:
@@ -72,10 +72,12 @@ jobs:
           az storage blob undelete --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login >/dev/null
 
           EXISTS=$(az storage blob exists --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login --query "exists" -o tsv)
-          if [ "$EXISTS" = "true" ]; then
+          echo "Blob exists check returned: $EXISTS"
+          if [ "${EXISTS,,}" = "true" ] || [ "$EXISTS" = "1" ]; then
             echo "SUCCESS: Blob soft-delete & restore drill verified on $STORAGE_ACCOUNT!"
             az storage blob delete --account-name "$STORAGE_ACCOUNT" --container-name attachments --name "$TEST_FILE" --auth-mode login >/dev/null
           else
             echo "FAILED: Restored blob was not found."
             exit 1
           fi
+
