@@ -23,6 +23,7 @@ param containerAppsEnvName string = ''
 param containerAppsAppName string = ''
 param containerRegistryName string = ''
 param keyVaultName string = ''
+param alertEmail string = ''
 param resourceGroupName string = ''
 param containerImageName string = ''
 param serviceName string = 'aca'
@@ -166,6 +167,19 @@ module web './core/host/container-app.bicep' = {
     ]
   }
 }
+
+module alerts './core/monitor/alerts.bicep' = {
+  name: 'alerts'
+  scope: resourceGroup
+  params: {
+    name: 'alert-${resourceToken}'
+    tags: tags
+    containerAppId: web.outputs.id
+    alertEmail: alertEmail
+  }
+}
+
+
 
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = containerRegistry.outputs.loginServer
 output AZURE_CONTAINER_REGISTRY_NAME string = containerRegistry.outputs.name
