@@ -1,0 +1,86 @@
+name: Nightly Runtime CVE Scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+jobs:
+  runtime-cve-scan:
+    runs-on: ubuntu-latest
+    env:
+      AZURE_CLIENT_ID: \${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: \${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: \${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_ENV_NAME: \${{ vars.AZURE_ENV_NAME }}
+    steps:
+      - name: Azure CLI Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: \${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: \${{ vars.AZURE_TENANT_ID }}
+          subscription-id: \${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Fetch Live Production Image from Container App
+        id: live
+        run: |
+          RG="rg-\$AZURE_ENV_NAME"
+          if [ "\$(az group exists --name "\$RG")" = "false" ]; then
+            echo "Resource group \$RG is currently torn down. Skipping runtime scan."
+            echo "skip=true" >> \$GITHUB_OUTPUT
+            exit 0
+          fi
+          ACR_NAME=\$(az acr list -g "\$RG" --query "[].name" -o tsv | head -n 1)
+          ACA_NAME=\$(az containerapp list -g "\$RG" --query "[].name" -o tsv | head -n 1)
+          LIVE_IMAGE=\$(az containerapp show -n "\(ACA_NAME" -g "\)RG" --query "properties.template.containers[].image" -o tsv | head -n 1)
+          az acr login --name "\$ACR_NAME"
+          echo "skip=false" >> \$GITHUB_OUTPUT
+          echo "image=\(LIVE_IMAGE" >> \)GITHUB_OUTPUT
+          echo "Scanning live production image: \$LIVE_IMAGE"
+
+      - name: Scan Live Image with Trivy
+        if: steps.live.outputs.skip == 'false'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: \${{ steps.live.outputs.image }}
+          format: table
+          output: trivy-runtime-report.txt
+          exit-code: "0"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL
+
+      - name: Open GitHub Issue on New CRITICAL CVEs
+        if: steps.live.outputs.skip == 'false'
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          LIVE_IMAGE: \${{ steps.live.outputs.image }}
+        run: |
+          if grep -q "CRITICAL" trivy-runtime-report.txt; then
+            echo "CRITICAL vulnerabilities detected in \$LIVE_IMAGE!"
+            EXISTING=\$(gh issue list --state open --search "Runtime Security Alert: CRITICAL CVEs" --json number --jq '.[0].number')
+            if [ -z "\$EXISTING" ]; then
+              {
+                echo "Trivy detected newly disclosed **CRITICAL** vulnerabilities in the currently running production image:"
+                echo "- **Live Image:** \`\$LIVE_IMAGE\`"
+                echo ""
+                echo '```text'
+                cat trivy-runtime-report.txt
+                echo '```'
+                echo ""
+                echo "Trigger **Deploy with azd** to rebuild with patched base OS/library packages."
+              } > issue-body.md
+              gh issue create \
+                --title "Runtime Security Alert: CRITICAL CVEs in $LIVE_IMAGE" \
+                --body-file issue-body.md
+            else
+              echo "Open security alert issue #$EXISTING already exists."
+            fi
+          else
+            echo "Zero CRITICAL vulnerabilities found in live production image."
+          fi
