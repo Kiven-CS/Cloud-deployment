@@ -45,6 +45,7 @@ jobs:
             --enable-delete-retention true \
             --delete-retention-days 7 \
             --enable-versioning false >/dev/null
+          sleep 15
 
           TEST_FILE="dr-drill-$(date +%Y%m%d%H%M%S).txt"
           echo "Disaster recovery verification payload" > "$TEST_FILE"
@@ -80,5 +81,6 @@ jobs:
             echo "FAILED: Restored blob was not found."
             exit 1
           fi
+
 
 
