@@ -37,10 +37,10 @@ jobs:
           fi
           ACR_NAME=$(az acr list -g "$RG" --query "[].name" -o tsv | head -n 1)
           ACA_NAME=$(az containerapp list -g "$RG" --query "[].name" -o tsv | head -n 1)
-          LIVE_IMAGE=$(az containerapp show -n "$(ACA_NAME" -g "$RG" --query "properties.template.containers[].image" -o tsv | head -n 1)
+          LIVE_IMAGE=$(az containerapp show -n "$ACA_NAME" -g "$RG" --query "properties.template.containers[].image" -o tsv | head -n 1)
           az acr login --name "$ACR_NAME"
           echo "skip=false" >> $GITHUB_OUTPUT
-          echo "image=$(LIVE_IMAGE" >> $GITHUB_OUTPUT
+          echo "image=$LIVE_IMAGE" >> $GITHUB_OUTPUT
           echo "Scanning live production image: $LIVE_IMAGE"
 
       - name: Scan Live Image with Trivy
@@ -84,3 +84,4 @@ jobs:
           else
             echo "Zero CRITICAL vulnerabilities found in live production image."
           fi
+
