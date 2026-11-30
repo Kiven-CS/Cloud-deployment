@@ -1,0 +1,59 @@
+﻿name: Storage Backup & Restore Drill
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  backup-restore-drill:
+    runs-on: ubuntu-latest
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
+    steps:
+      - name: Azure CLI Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Execute Blob Soft-Delete & Restore Drill
+        run: |
+          RG="rg-$AZURE_ENV_NAME"
+          STORAGE_ACCOUNT=$(az storage account list -g "$RG" --query "[].name" -o tsv | head -n 1)
+          KEY=$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query "[0].value" -o tsv)
+
+          echo "1. Enabling 7-day Blob soft-delete & versioning on $STORAGE_ACCOUNT..."
+          az storage account blob-service-properties update \
+            --account-name "$STORAGE_ACCOUNT" \
+            --resource-group "$RG" \
+            --enable-delete-retention true \
+            --delete-retention-days 7 \
+            --enable-versioning true >/dev/null
+
+          TEST_FILE="dr-drill-$(date +%Y%m%d%H%M%S).txt"
+          echo "Disaster recovery verification payload" > "$TEST_FILE"
+
+          echo "2. Uploading backup test blob ($TEST_FILE)..."
+          az storage blob upload --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" --file "$TEST_FILE" --overwrite >/dev/null
+
+          echo "3. Simulating accidental deletion..."
+          az storage blob delete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+
+          echo "4. Restoring soft-deleted blob..."
+          az storage blob undelete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+
+          EXISTS=$(az storage blob exists --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" --query "exists" -o tsv)
+          if [ "$EXISTS" = "true" ]; then
+            echo "SUCCESS: Blob soft-delete & restore drill verified on $STORAGE_ACCOUNT!"
+            az storage blob delete --account-name "$STORAGE_ACCOUNT" --account-key "$KEY" --container-name attachments --name "$TEST_FILE" >/dev/null
+          else
+            echo "FAILED: Restored blob was not found."
+            exit 1
+          fi
