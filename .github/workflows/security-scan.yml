@@ -20,7 +20,7 @@ jobs:
       AZURE_ENV_NAME: ${{ vars.AZURE_ENV_NAME }}
     steps:
       - name: Azure CLI Login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -45,43 +45,49 @@ jobs:
 
       - name: Scan Live Image with Trivy
         if: steps.live.outputs.skip == 'false'
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.live.outputs.image }}
-          format: table
-          output: trivy-runtime-report.txt
+          format: json
+          output: trivy-runtime-report.json
           exit-code: "0"
           ignore-unfixed: true
           vuln-type: os,library
           severity: CRITICAL
 
-      - name: Open GitHub Issue on New CRITICAL CVEs
+      - name: Open GitHub Issue on CRITICAL CVEs
         if: steps.live.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # This job has no checkout, so tell gh which repository to use.
+          GH_REPO: ${{ github.repository }}
           LIVE_IMAGE: ${{ steps.live.outputs.image }}
         run: |
-          if grep -q "CRITICAL" trivy-runtime-report.txt; then
-            echo "CRITICAL vulnerabilities detected in $LIVE_IMAGE!"
-            EXISTING=$(gh issue list --state open --search "Runtime Security Alert: CRITICAL CVEs" --json number --jq '[].number')
-            if [ -z "$EXISTING" ]; then
-              {
-                echo "Trivy detected newly disclosed **CRITICAL** vulnerabilities in the currently running production image:"
-                echo "- **Live Image:** \`$LIVE_IMAGE\`"
-                echo ""
-                echo '```text'
-                cat trivy-runtime-report.txt
-                echo '```'
-                echo ""
-                echo "Trigger **Deploy with azd** to rebuild with patched base OS/library packages."
-              } > issue-body.md
-              gh issue create \
-                --title "Runtime Security Alert: CRITICAL CVEs in $LIVE_IMAGE" \
-                --body-file issue-body.md
-            else
-              echo "Open security alert issue #$EXISTING already exists."
-            fi
-          else
+          COUNT=$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-runtime-report.json)
+          if [ "$COUNT" -eq 0 ]; then
             echo "Zero CRITICAL vulnerabilities found in live production image."
+            exit 0
           fi
 
+          echo "$COUNT CRITICAL vulnerabilities detected in $LIVE_IMAGE!"
+          EXISTING=$(gh issue list --state open --search '"Runtime Security Alert" in:title' --json number --jq '.[].number' | head -n 1)
+          if [ -n "$EXISTING" ]; then
+            echo "Open security alert issue #$EXISTING already exists."
+            exit 0
+          fi
+
+          {
+            echo "Trivy found **$COUNT CRITICAL** vulnerabilities (with fixes available) in the running production image:"
+            echo ""
+            echo "- **Live image:** \`$LIVE_IMAGE\`"
+            echo ""
+            echo "| CVE | Package | Installed | Fixed in | Target |"
+            echo "|---|---|---|---|---|"
+            jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]? | "| \(.VulnerabilityID) | \(.PkgName) | \(.InstalledVersion) | \(.FixedVersion // "-") | \($t) |"' trivy-runtime-report.json
+            echo ""
+            echo "Run **Deploy with azd** to rebuild with patched base OS and library packages."
+          } > issue-body.md
+
+          gh issue create \
+            --title "Runtime Security Alert: CRITICAL CVEs in $LIVE_IMAGE" \
+            --body-file issue-body.md
