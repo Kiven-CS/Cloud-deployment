@@ -16,6 +16,9 @@
     },
     "containerImageName": {
        "value" : "${CONTAINER_IMAGE_NAME}"
+    },
+    "alertEmail": {
+      "value": "${ALERT_EMAIL}"
     }
   }
 }
